@@ -1,0 +1,37 @@
+# Working in IAIS Ultracore
+
+Private low-level kernel forms for the B70 engine (`~/CLionProjects/b70-inference-server`): named barriers, inline
+vISA, hand-scheduled forms the OpenCL compiler will not produce. README.md holds the form rules and the named-barrier
+rule; read it before writing a kernel here.
+
+## What a form must be
+
+- A form replaces one public variant through `add_extra_form(<variant> SOURCE <file>)` in CMakeLists.txt (the engine's
+  `src/kernels/CMakeLists.txt`, section "Extra kernel forms"): same entries, same arguments, every output byte equal to
+  the public binary's. The public kernel's own test checks it (`qwen4exp_pf_glue_test --moe-i8-against <dir>` style:
+  an against-mode that loads both binaries in one process).
+- It must win against the public kernel in a paired bench: both binaries in one process, A B / B A after a warm-up,
+  medians of 15 or more pairs; an identical-binary row reading 1.00 within 1 % comes first. Then one `b70-decode`
+  A/B per model and mode it binds in (warm-up, one A, one B, greedy ids equal).
+- A form that does not pay stays a probe under `probes/` with its numbers in the commit message, not a registered form.
+
+## Named barriers and vISA
+
+- Every kernel with inline `nbarrier` follows README.md's "Named barriers beside the compiler's barriers": no compiler
+  barrier at all, or `named_barrier_init(1)` plus a never-run `work_group_named_barrier`. Check the disassembly
+  (`ocloc disasm -file X.bin -device bmg-g31 -dump <dir>`): no `signal barrier` payload carries 0x100.
+- Compile probes with `-output_no_suffix` (the `_bmg.bin` suffix form is rejected by `zeModuleCreate`).
+- At 256 GRF a Xe-core holds 32 threads, at 128 GRF 64: a sub-group that only stages or only waits takes a thread a
+  DPAS sub-group could use. Count threads before designing a split (the gate||up staging split lost for that reason).
+- Probe templates: `probes/named-barrier/` (`nb_visa.cl` pattern, `nb_host.cc` / `nb_gemm_host.cc` L0 hosts,
+  `run*.sh` build, disasm and timing steps).
+
+## Box and git
+
+- The engine's CLAUDE.md files (and the private tools repo's, which it imports) hold the box rules: every GPU command
+  through `tools/gpu_lock.sh card N -- timeout 300 ...`, tiny sizes first, a hang or DEVICE_LOST is root-caused, never
+  `rm` on the box, never print the box's name or addresses.
+- `~/CLionProjects/intel-arc-inference-server-tools/tools/box.sh sync` (from an engine checkout or worktree) copies this
+  repository into that tree's `kernels-extra/` on the box (`B70_ULTRACORE` in the engine main checkout's `.env`).
+- The public engine repo never names this repository and never carries named-barrier or vISA code.
+- Commits are signed, no trailers: `git -c gpg.program=$(brew --prefix)/bin/gpg commit -S -m "..."`. The owner pushes.
