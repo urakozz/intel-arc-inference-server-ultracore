@@ -4,3 +4,13 @@
 # builds <variant>'s own defines and options from <file>.cl as extra_<variant>; the engine loads that binary in place
 # of the variant's. A form keeps the variant's entries and arguments and writes every output byte the same: its test
 # here compares the two binaries on the same inputs.
+
+# pf_moe_i8_dn (the l0-int8 prompt pass's expert down): 8-row x 32-column output stores everywhere, the loads
+# software-pipelined on the tp cards (DN_A8). Down time / the public kernel's at 2048 / 4096 / 8192 rows, every byte
+# equal (qwen4exp_pf_glue_test --moe-i8-against): Qwen4-35B-A3B one card 0.911 / 0.926 / 0.956, its tp card 0.812 /
+# 0.821 / 0.842, Flash-Next tp card 0.901 / 0.893 / 0.898, Flash-Next one card 0.931 / 0.941 / 0.973.
+foreach(_v K512_N2048 K256_N2048 K320_N2560 K640_N2560)
+  foreach(_t "" _TBL)
+    add_extra_form(pf_moe_i8dn_${_v}${_t} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_dn.cl)
+  endforeach()
+endforeach()

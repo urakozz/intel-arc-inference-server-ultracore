@@ -25,3 +25,13 @@ Named barriers beside the compiler's barriers (bmg-g31, IGC 2.43.9; probes/named
 - Ids: IGC's work-group barrier is id 0; the split barrier is id 0 alone and id 1 beside a work-group barrier;
   `named_barrier_init(n)` takes ids 1..n. Inline ids start above every id the compiler uses.
 - Check every build: the disassembly's `signal barrier` payloads carry no 0x100 (it prints as `3.58732e-43:f`).
+
+2D block stores of bf16 on bmg-g31 (IGC 2.43.9; probes/dn-store/st_shapes.cl, run_shapes.sh):
+- The hardware's store shapes are 1..8 rows and at most 64 bytes a row, one block (16-bit words: up to 8 x 32). A
+  16-row store named through `intel_sub_group_2d_block_write_16b_16r16x1c` or `__spirv_Subgroup2DBlockStoreINTEL`
+  crashes ocloc with -11: IGC rejects the shape, leaves the call unresolved and segfaults before printing the error.
+- The 8 x 32 store from OpenCL C: `void __builtin_IB_subgroup_block_write_flat_u16_m8k32v1(long base, int width_m1,
+  int height_m1, int pitch_m1, int2 coord, ushort16 val);` (bytes - 1, rows - 1). Its register image is the ushort16
+  a lane: word 2 r is row r of the left 16 columns (column = lane), word 2 r + 1 row r of the right 16, so two DPAS
+  column blocks' accumulators convert straight into it. Inline vISA does the same:
+  `lsc_store_block2d.ugm (M1, 1) flat[base,width-1,height-1,pitch-1,x,y] %0:d16.32x8nn`.
