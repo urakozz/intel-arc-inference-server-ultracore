@@ -1,4 +1,4 @@
-# intel-arc-inference-server-ultracore
+# IAIS Ultracore (intel-arc-inference-server-ultracore)
 
 Private kernel forms for the B70 engine (named barriers, inline vISA, fused forms). The engine's build picks them up
 where this repository sits at its tree's `kernels-extra/`; a build without it uses the public kernels.
