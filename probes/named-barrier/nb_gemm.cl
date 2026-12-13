@@ -4,7 +4,8 @@
 //   FORM 0  every sub-group stages and computes: three buffers and the split work-group barrier (the engine's loop)
 //   FORM 1  every sub-group stages and computes: two buffers and one named barrier (id 1) a group, all signal + wait
 //   FORM 3  FORM 0's three buffers with the split barrier on named barrier 1 (signal, compute, wait; IGC lowers
-//           FORM 0's split barrier to the same id 1), the prologue's barrier on it too
+//           FORM 0's split barrier to the same id 1), the prologue's barrier on it too; MIX keeps the prologue's
+//           barrier() and hangs the card (IGC marks it active-threads-only beside an inline named barrier: README)
 //   FORM 2  P extra sub-groups only stage, the WGN only compute: DEPTH buffers, buffer j full on id 1 + j (P producers,
 //           WGN consumers) and empty on id 1 + DEPTH + j (WGN producers, P consumers)
 // Every form computes the same int32 sums in the same k order and the same fp32 rescale; the epilogue folds a
@@ -187,8 +188,8 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
     NB_WAIT(1);
   }
 #else
-#if FORM == 3
-  NB_SIGNAL_ALL(1, WGN);   // barrier() beside an inline nbarrier hung the card (timeout) at 64 tokens
+#if FORM == 3 && !defined(MIX)
+  NB_SIGNAL_ALL(1, WGN);
   NB_WAIT(1);
 #else
   barrier(CLK_LOCAL_MEM_FENCE);

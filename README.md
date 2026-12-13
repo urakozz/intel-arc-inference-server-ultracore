@@ -10,3 +10,18 @@ Rules:
   bytes rule holds for the chain's last output.
 - `tools/box.sh sync` copies this repository into each box tree's `kernels-extra/` (the engine main checkout's `.env`:
   `B70_ULTRACORE`); release images and tarballs are built with it.
+
+Named barriers beside the compiler's barriers (bmg-g31, IGC 2.43.9; probes/named-barrier/nb_mix.cl, run_mix.sh):
+- IGC sets the "active threads only" bit (bit 8 of the gateway payload's dword 2, `mov rN.2 0x100` before
+  `signal barrier`) on its own work-group barriers - `barrier()`, the split barrier's arrive, the work-group
+  collectives - in every OpenCL kernel it believes has no named barriers. It counts only `named_barrier_init`; an
+  inline vISA `nbarrier` is invisible to that decision, yet it raises the kernel's `barrier_count`. On bmg-g31 an
+  active-only barrier never completes in a kernel with `barrier_count` above 1: one work-group of 128 hangs even when
+  the inline barrier sits in a branch that never runs, on id 1 or id 2, before or after it. The same binary with only
+  that bit cleared (ocloc disasm, edit, ocloc asm) passes. An IGC defect (allowATOB ignores inline vISA barriers).
+- So a private kernel with inline `nbarrier` either has no compiler barrier at all (every barrier inline, ids from 1),
+  or declares named barriers to IGC: `local NamedBarrier_t *nb_off = named_barrier_init(1);
+  if (<never true at run time>) work_group_named_barrier(nb_off, CLK_LOCAL_MEM_FENCE);` turns the bit off.
+- Ids: IGC's work-group barrier is id 0; the split barrier is id 0 alone and id 1 beside a work-group barrier;
+  `named_barrier_init(n)` takes ids 1..n. Inline ids start above every id the compiler uses.
+- Check every build: the disassembly's `signal barrier` payloads carry no 0x100 (it prints as `3.58732e-43:f`).
