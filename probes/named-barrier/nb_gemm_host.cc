@@ -1,7 +1,8 @@
 // Host for nb_gemm.cl: one sort item list of C tokens (top 8 of 256 random experts a token, tiles of 32 rows paired
 // into items of 64, the shared expert's C rows last, NONE to the items bound), random int8 rows and int4 blocks, and
-// several binaries ("arms") timed in turn in one process.
-//   nb_gemm_host <C> <pairs> [occ] <label>=<binary>:<wgn>:<producers> ...
+// several binaries ("arms") timed in turn in one process. A barrier follows every launch (a regular list's launches
+// may otherwise overlap, and the copy-back read a launch's tail before it ran).
+//   nb_gemm_host <C> <pairs> [occ] <label>=<binary>:<wgn>:<producers>[:<wgm>] ...
 // A label starting with "real" is the engine's pf_moe_i8_gu binary (its own arguments; int8 h, timed only). Every other
 // arm is an nbg form: its out words are compared with the first nbg arm's. The timing: a list of 10 launches an arm,
 // each arm against the first in turn (A B, B A ...: three warm-up pairs, then <pairs> pairs); an arm's median us a
@@ -67,7 +68,7 @@ static void fill0(void* p, size_t n) {
 struct Arm {
   std::string label;
   bool real;
-  uint32_t wgn, p;
+  uint32_t wgn, p, wgm;
   ze_module_handle_t mod;
   ze_kernel_handle_t k;
   uint32_t* out;
@@ -128,7 +129,7 @@ int main(int argc, char** argv) {
   float* d_xs = up(hxs);
   uint32_t* d_w = up(hw);
   uint32_t* d_wsh = d_w + size_t(E) * BLK;
-  const size_t nout = size_t(n_it) * (NC / 32) * 16;
+  const size_t nout = size_t(n_it) * 8 * (NC / 16) * 16;   // a word an 8-row block, 16-column block and lane
   const size_t RT = row_tok.size();
   void* d_h = dalloc(RT * NC);   // the real kernel's h, hq + hs, and its sig table
   void* d_hq = dalloc(RT * NC / 2 + RT * (NC / 128) * 4 + 64);
@@ -140,9 +141,10 @@ int main(int argc, char** argv) {
   std::vector<Arm> arms;
   for (int i = ai; i < argc; ++i) {
     std::string a = argv[i];
-    const size_t eq = a.find('='), c1 = a.find(':', eq), c2 = a.find(':', c1 + 1);
+    const size_t eq = a.find('='), c1 = a.find(':', eq), c2 = a.find(':', c1 + 1), c3 = a.find(':', c2 + 1);
     Arm ar{a.substr(0, eq), a.rfind("real", 0) == 0, (uint32_t)std::stoul(a.substr(c1 + 1, c2 - c1 - 1)),
-           (uint32_t)std::stoul(a.substr(c2 + 1)), nullptr, nullptr, nullptr};
+           (uint32_t)std::stoul(a.substr(c2 + 1, c3 == std::string::npos ? std::string::npos : c3 - c2 - 1)),
+           c3 == std::string::npos ? 1u : (uint32_t)std::stoul(a.substr(c3 + 1)), nullptr, nullptr, nullptr};
     std::ifstream f(a.substr(eq + 1, c1 - eq - 1), std::ios::binary);
     std::vector<char> bin((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (bin.empty()) { std::fprintf(stderr, "no binary %s\n", a.c_str()); return 2; }
@@ -151,7 +153,7 @@ int main(int argc, char** argv) {
     CK(zeModuleCreate(ctx, dev, &md, &ar.mod, nullptr));
     ze_kernel_desc_t kd = {ZE_STRUCTURE_TYPE_KERNEL_DESC}; kd.pKernelName = ar.real ? "pf_moe_i8_gu" : "nbg";
     CK(zeKernelCreate(ar.mod, &kd, &ar.k));
-    CK(zeKernelSetGroupSize(ar.k, 16 * (ar.wgn + ar.p), 1, 1));
+    CK(zeKernelSetGroupSize(ar.k, 16 * (ar.wgn * ar.wgm + ar.p), 1, 1));
     if (ar.real) {
       const uint32_t bf = 0;
       void* ptrs[9] = {d_items, d_x, d_xs, d_w, d_wsh, d_h, d_hq, d_hs, d_rt};
@@ -166,7 +168,7 @@ int main(int argc, char** argv) {
     ze_kernel_properties_t kp = {ZE_STRUCTURE_TYPE_KERNEL_PROPERTIES}; CK(zeKernelGetProperties(ar.k, &kp));
     uint32_t coop = 0; CK(zeKernelSuggestMaxCooperativeGroupCount(ar.k, &coop));
     std::printf("arm %-10s wg %u lanes, SLM %u B, spill %u B, private %u B, max cooperative groups %u (%.2f an Xe-core)\n",
-                ar.label.c_str(), 16 * (ar.wgn + ar.p), kp.localMemSize, kp.spillMemSize, kp.privateMemSize, coop,
+                ar.label.c_str(), 16 * (ar.wgn * ar.wgm + ar.p), kp.localMemSize, kp.spillMemSize, kp.privateMemSize, coop,
                 coop / 32.0);
     arms.push_back(ar);
   }
@@ -203,13 +205,32 @@ int main(int argc, char** argv) {
     std::printf("run %s\n", ar.label.c_str());
     ze_command_list_handle_t l = newlist();
     launch(l, ar);
+    CK(zeCommandListAppendBarrier(l, nullptr, 0, nullptr));   // the copy after the whole launch
     CK(zeCommandListAppendMemoryCopy(l, ref ? got.data() : want.data(), ar.out, nout * 4, nullptr, 0, nullptr));
     CK(zeCommandListClose(l));
     run(l);
     CK(zeCommandListDestroy(l));
     if (!ref) { ref = &ar; continue; }
-    size_t bad = 0, live = 0;
-    for (size_t i = 0; i < nout; ++i) { bad += got[i] != want[i]; live += want[i] != 0; }
+    size_t bad = 0, live = 0, by_blk[8] = {}, by_lane[16] = {}, full_items = 0, bad_items = 0;
+    for (size_t i = 0; i < nout; ++i) {
+      bad += got[i] != want[i];
+      live += want[i] != 0;
+      if (got[i] != want[i]) { ++by_blk[(i / (NC / 16 * 16)) % 8]; ++by_lane[i % 16]; }
+    }
+    if (getenv("DIFF_DETAIL") && bad) {
+      const size_t per_item = 8 * (NC / 16) * 16;
+      for (uint32_t it = 0; it < n_it; ++it) {
+        bool b = false;
+        for (size_t i = it * per_item; i < (it + 1) * per_item; ++i) b |= got[i] != want[i];
+        bad_items += b;
+        full_items += items[4 * it] != NONE && items[4 * it + 2] >= 64;
+      }
+      std::printf("  by 8-row block:");
+      for (int a = 0; a < 8; ++a) std::printf(" %zu", by_blk[a]);
+      std::printf("\n  by lane:");
+      for (int a = 0; a < 16; ++a) std::printf(" %zu", by_lane[a]);
+      std::printf("\n  items with a wrong word %zu of %u (%zu items of 64 rows)\n", bad_items, n_it, full_items);
+    }
     std::printf("check %-10s against %s: %zu of %zu words differ (%zu written)\n", ar.label.c_str(), ref->label.c_str(),
                 bad, nout, live);
     bad_arms += bad != 0;
@@ -218,7 +239,10 @@ int main(int argc, char** argv) {
   std::vector<ze_command_list_handle_t> lists;
   for (const Arm& ar : arms) {
     ze_command_list_handle_t l = newlist();
-    for (int i = 0; i < 10; ++i) launch(l, ar);
+    for (int i = 0; i < 10; ++i) {   // one after another, as the engine's in-order lists run them
+      launch(l, ar);
+      CK(zeCommandListAppendBarrier(l, nullptr, 0, nullptr));
+    }
     CK(zeCommandListClose(l));
     lists.push_back(l);
   }

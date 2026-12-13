@@ -8,8 +8,11 @@
 //           barrier() and hangs the card (IGC marks it active-threads-only beside an inline named barrier: README)
 //   FORM 2  P extra sub-groups only stage, the WGN only compute: DEPTH buffers, buffer j full on id 1 + j (P producers,
 //           WGN consumers) and empty on id 1 + DEPTH + j (WGN producers, P consumers)
-// Every form computes the same int32 sums in the same k order and the same fp32 rescale; the epilogue folds a
-// sub-group lane's 128 accumulators (bits) into one word: out[(item (N / 32) + column sub-group) 16 + lane].
+// WGM 2 (any form): two row sub-groups a column block, 32 rows each (half the accumulators: a 128-GRF build fits),
+// WGN x WGM computing sub-groups.
+// Every form computes the same int32 sums in the same k order and the same fp32 rescale; the epilogue folds each
+// 8-row block's 8 accumulators (bits) of a lane into one word: out[((item 8 + 8-row block) (N / 16) + 16-column
+// block) 16 + lane], the same words whatever the sub-group layout.
 // OCC: lid 0 counts the work-groups resident at once (occ[0] live, occ[1] the peak).
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -31,6 +34,9 @@
 #ifndef WGN
 #define WGN 16
 #endif
+#ifndef WGM
+#define WGM 1
+#endif
 #ifndef P
 #define P 2
 #endif
@@ -44,6 +50,8 @@
 #define GROUP 64
 #define TILE_U32 136
 #define NA 8
+#define NAH (NA / WGM)   /* 8-row blocks a sub-group */
+#define NC (WGN * WGM)   /* computing sub-groups */
 #define R 64
 #define CN (16 * NB)
 #define WG_N (CN * WGN)
@@ -52,9 +60,9 @@
 #define STR_(x) #x
 #define STR(x) STR_(x)
 #if FORM == 2
-#define WG_SG (WGN + P)
+#define WG_SG (NC + P)
 #else
-#define WG_SG WGN
+#define WG_SG NC
 #endif
 
 enum LSC_LDCC { LSC_LDCC_DEFAULT, LSC_LDCC_L1UC_L3UC, LSC_LDCC_L1UC_L3C, LSC_LDCC_L1C_L3UC, LSC_LDCC_L1C_L3C };
@@ -82,10 +90,11 @@ void __builtin_IB_lsc_prefetch_global_uint(const __global uint* base, int off, e
   do {                                                                                           \
     __local const ushort* restrict ab = (__local const ushort*)a_slm[bf];                        \
     __local const float* restrict xb = x_slm[bf];                                                \
-    _Pragma("unroll") for (int a = 0; a < NA; ++a) if (a < 4 || full) {                          \
-      const short8 a0 = as_short8(intel_sub_group_block_read_us8(ab + (uint)(2 * a) * 128u));     \
-      const short8 a1 = as_short8(intel_sub_group_block_read_us8(ab + (uint)(2 * a + 1) * 128u)); \
-      const float8 xr = vload8(0, xb + 8 * a);                                                   \
+    _Pragma("unroll") for (int a = 0; a < NAH; ++a) if (m * NAH + a < 4 || full) {               \
+      const uint ag = m * NAH + (uint)a;                                                         \
+      const short8 a0 = as_short8(intel_sub_group_block_read_us8(ab + (2u * ag) * 128u));         \
+      const short8 a1 = as_short8(intel_sub_group_block_read_us8(ab + (2u * ag + 1u) * 128u));    \
+      const float8 xr = vload8(0, xb + 8u * ag);                                                 \
       GROUP_DPAS(a0, a1, xr, a)                                                                  \
     }                                                                                            \
   } while (0)
@@ -111,16 +120,21 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
   const uint row0 = items[4 * it + 1];
   const uint rows = items[4 * it + 2];
   const uint s = get_sub_group_id(), lane = get_sub_group_local_id();
-  const uint nb = get_group_id(0) * WG_N + CN * s;
+  const uint cs = s % WGN, m = s / WGN;   // column block, row half (stagers: m >= WGM)
+  const uint nb = get_group_id(0) * WG_N + CN * cs;
   __global const uint* restrict Wb = e == EXPERTS ? W_sh : W + (size_t)e * BLK_U32;
   const bool full = rows >= 64u;
   const uint pf_off = 16u * min(lane, 8u);
 #ifdef OCC
   if (get_local_id(0) == 0) atomic_max(&occ[1], atomic_inc(&occ[0]) + 1u);
 #endif
-  float8 acc[NA][NB];
+#ifdef SLM_PAD   /* debug: SLM_PAD words more local memory a work-group (fewer work-groups an Xe-core) */
+  __local uint pad[SLM_PAD];
+  if (occ == 0) { pad[get_local_id(0)] = 1u; out[0] = pad[(get_local_id(0) + 1u) % SLM_PAD]; }
+#endif
+  float8 acc[NAH][NB];
 #pragma unroll
-  for (int a = 0; a < NA; ++a)
+  for (int a = 0; a < NAH; ++a)
 #pragma unroll
     for (int b = 0; b < NB; ++b) acc[a][b] = (float8)(0.0f);
   int4 bw[NB][2];
@@ -137,7 +151,7 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
 
 #if FORM != 2
   // ---- every sub-group stages: the engine's staging (A_LPR lanes a row, A_KPL bytes a lane)
-#define A_LPR (WGN >= 32 ? 8 : WGN >= 16 ? 4 : 2)
+#define A_LPR (NC >= 32 ? 8 : NC >= 16 ? 4 : 2)
 #define A_KPL (GROUP / A_LPR)
 #if A_KPL == 32
 #define AV uint8
@@ -174,7 +188,7 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
   A_STORE(0);
   if (G > 1) A_STAGE(1u);
 #if FORM == 1
-  NB_SIGNAL_ALL(1, WGN);
+  NB_SIGNAL_ALL(1, NC);
   NB_WAIT(1);
   for (uint g = 0; g < G; ++g) {
     if (g + PF_W < G) { PREFETCH_GROUP(g + PF_W) }
@@ -184,12 +198,12 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
       if (g + 2 < G) A_STAGE(g + 2);
     }
     COMPUTE(g % 2u);
-    NB_SIGNAL_ALL(1, WGN);
+    NB_SIGNAL_ALL(1, NC);
     NB_WAIT(1);
   }
 #else
 #if FORM == 3 && !defined(MIX)
-  NB_SIGNAL_ALL(1, WGN);
+  NB_SIGNAL_ALL(1, NC);
   NB_WAIT(1);
 #else
   barrier(CLK_LOCAL_MEM_FENCE);
@@ -202,7 +216,7 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
       if (g + 2 < G) A_STAGE(g + 2);
     }
 #if FORM == 3
-    NB_SIGNAL_ALL(1, WGN);
+    NB_SIGNAL_ALL(1, NC);
 #else
     intel_work_group_barrier_arrive(CLK_LOCAL_MEM_FENCE);
 #endif
@@ -215,12 +229,12 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
   }
 #endif
 #else
-  // ---- FORM 2: sub-groups WGN.. stage, 0..WGN-1 compute
+  // ---- FORM 2: sub-groups NC.. stage, 0..NC-1 compute
 #define FULL_ID(j) (1 + (j))
 #define EMPTY_ID(j) (1 + DEPTH + (j))
 #define PRW (R / (4 * P))   /* rows a producer lane: 4 lanes a row, 16 bytes a lane */
-  if (s >= WGN) {
-    const uint pl = (s - WGN) * SG + lane;
+  if (s >= NC) {
+    const uint pl = (s - NC) * SG + lane;
     const uint a_k = 16u * (pl % 4u), rb = pl / 4u;
     uint tok[PRW];
     uint4 av[PRW];
@@ -243,9 +257,9 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
     }
 #define P_STEP(j)                                                                 \
     if (g + (j) < G) {                                                            \
-      if (g + (j) >= DEPTH) NB_CONSUME(EMPTY_ID(j), WGN, P);                      \
+      if (g + (j) >= DEPTH) NB_CONSUME(EMPTY_ID(j), NC, P);                      \
       P_STORE(j)                                                                  \
-      NB_PRODUCE(FULL_ID(j), P, WGN);                                             \
+      NB_PRODUCE(FULL_ID(j), P, NC);                                             \
       if (g + (j) + 1 < G) { P_LOAD(g + (j) + 1) }                                \
     }
     P_LOAD(0u)
@@ -264,13 +278,13 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
     _Pragma("unroll") for (int q = DEPTH; q >= 1; --q) {
       if (G >= q) {
         const uint lj = (G - q) % DEPTH;
-        if (lj == 0) NB_CONSUME(EMPTY_ID(0), WGN, P);
-        else if (lj == 1) NB_CONSUME(EMPTY_ID(1), WGN, P);
+        if (lj == 0) NB_CONSUME(EMPTY_ID(0), NC, P);
+        else if (lj == 1) NB_CONSUME(EMPTY_ID(1), NC, P);
 #if DEPTH > 2
-        else if (lj == 2) NB_CONSUME(EMPTY_ID(2), WGN, P);
+        else if (lj == 2) NB_CONSUME(EMPTY_ID(2), NC, P);
 #endif
 #if DEPTH > 3
-        else NB_CONSUME(EMPTY_ID(3), WGN, P);
+        else NB_CONSUME(EMPTY_ID(3), NC, P);
 #endif
       }
     }
@@ -281,9 +295,9 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
   if (g + (j) < G) {                                                              \
     if (g + (j) + PF_W < G) { PREFETCH_GROUP(g + (j) + PF_W) }                    \
     LOAD_GROUP(g + (j))                                                           \
-    NB_CONSUME(FULL_ID(j), P, WGN);                                               \
+    NB_CONSUME(FULL_ID(j), P, NC);                                               \
     COMPUTE(j);                                                                   \
-    NB_PRODUCE(EMPTY_ID(j), WGN, P);                                              \
+    NB_PRODUCE(EMPTY_ID(j), NC, P);                                              \
   }
   for (uint g = 0; g < G; g += DEPTH) {
     C_STEP(0)
@@ -300,12 +314,13 @@ __kernel void nbg(__global const uint* restrict items, __global const uchar* res
 #ifdef OCC
   if (get_local_id(0) == 0) atomic_dec(&occ[0]);
 #endif
-  uint hsh = 0x811C9DC5u;
 #pragma unroll
-  for (int a = 0; a < NA; ++a)
+  for (int a = 0; a < NAH; ++a)
 #pragma unroll
-    for (int b = 0; b < NB; ++b)
+    for (int b = 0; b < NB; ++b) {
+      uint hsh = 0x811C9DC5u;
 #pragma unroll
       for (int r = 0; r < 8; ++r) hsh = (hsh ^ as_uint(acc[a][b][r])) * 0x01000193u;
-  out[((size_t)it * (N / CN) + get_group_id(0) * WGN + s) * SG + lane] = hsh;
+      out[(((size_t)it * NA + m * NAH + (uint)a) * (N / 16) + (nb / 16u + (uint)b)) * SG + lane] = hsh;
+    }
 }
