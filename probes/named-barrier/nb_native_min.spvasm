@@ -1,0 +1,22 @@
+; Route 3b: SPIR-V NamedBarrier ops written directly (OpNamedBarrierInitialize / OpMemoryNamedBarrier). spirv-as
+; and spirv-val accept it; ocloc -spirv_input segfaults inside libigc (IGC 2.43.9) on bmg-g31, pvc and bmg-g21.
+               OpCapability Addresses
+               OpCapability Linkage
+               OpCapability Kernel
+               OpCapability NamedBarrier
+               OpMemoryModel Physical64 OpenCL
+               OpEntryPoint Kernel %k "k"
+               OpExecutionMode %k ContractionOff
+       %void = OpTypeVoid
+       %uint = OpTypeInt 32 0
+     %uint_2 = OpConstant %uint 2
+     %uint_4 = OpConstant %uint 4
+   %uint_264 = OpConstant %uint 264
+        %nbT = OpTypeNamedBarrier
+      %fnty = OpTypeFunction %void
+          %k = OpFunction %void None %fnty
+      %entry = OpLabel
+         %nb = OpNamedBarrierInitialize %nbT %uint_4
+               OpMemoryNamedBarrier %nb %uint_2 %uint_264
+               OpReturn
+               OpFunctionEnd
