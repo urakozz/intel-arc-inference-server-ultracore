@@ -13,6 +13,10 @@ rule; read it before writing a kernel here.
 - It must win against the public kernel in a paired bench: both binaries in one process, A B / B A after a warm-up,
   medians of 15 or more pairs; an identical-binary row reading 1.00 within 1 % comes first. Then one `b70-decode`
   A/B per model and mode it binds in (warm-up, one A, one B, greedy ids equal).
+- A form shadows its public variant on every box run. When the public kernel changes (the engine's `box.sh build` prints
+  the affected variants), the form is re-checked against the new public binary at once (the byte test; then the
+  paired bench), and updated or removed: a stale form hides the public change from every box test and timing.
+  `B70_EXTRA_KERNELS=0` runs the public binaries in the same build.
 - A form that does not pay stays a probe under `probes/` with its numbers in the commit message, not a registered form.
 
 ## Named barriers and vISA
