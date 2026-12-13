@@ -1,6 +1,6 @@
-// pf_moe_i8_dn, software-pipelined (a probe: it loses, see the commit): a form of the engine's pf_moe_i8dn_* variants (src/kernels/prefill/
-// pf_moe_i8.cl's down over int8 h). Same entry, arguments, launch grid and output bytes; the work-group's shape
-// differs (the host reads the binary's required size).
+// pf_moe_i8_dn, software-pipelined (a probe: it loses, see the commit): a form of the engine's pf_moe_i8dn_*
+// variants (src/kernels/prefill/pf_moe_i8.cl's down over int8 h). Same entry, arguments, launch grid and output
+// bytes; the work-group's shape differs (the host reads the binary's required size).
 //
 // Each sub-group is 32 rows (an item's half) x 32 columns: 64 accumulator GRF, so a 256-GRF thread holds a whole
 // group's int32 sums (8 atoms x 8 GRF) beside them. Group g + 1's DPAS write their sums while group g's sums are
