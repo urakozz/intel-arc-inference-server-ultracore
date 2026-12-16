@@ -19,6 +19,16 @@ rule; read it before writing a kernel here.
   `B70_EXTRA_KERNELS=0` runs the public binaries in the same build.
 - A form that does not pay stays a probe under `probes/` with its numbers in the commit message, not a registered form.
 
+## Who writes a form (HARD RULE, owner 2026-12-16)
+
+- A form here is written ONLY by a Fable subagent (`model: fable`, `effort: medium`, a short write task: the kernel
+  and its `add_extra_form` line), then reviewed by an Opus subagent (bytes against the basic variant, registers and
+  spills, barriers, the disassembly where it matters) before the paired bench or a merge. Opus and Sonnet never write
+  kernel source here; they write the engine's basic forms, host code, tests and benches.
+- A form starts from a basic variant that already runs correctly in the engine: a model or mode is brought up on
+  basic kernels first, then its hot kernels get forms here one at a time.
+- These forms are what the Docker image and the tarball ship; the public engine builds and runs without them.
+
 ## Named barriers and vISA
 
 - Every kernel with inline `nbarrier` follows README.md's "Named barriers beside the compiler's barriers": no compiler
