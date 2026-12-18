@@ -14,3 +14,13 @@ foreach(_v K512_N2048 K256_N2048 K320_N2560 K640_N2560)
     add_extra_form(pf_moe_i8dn_${_v}${_t} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_dn.cl)
   endforeach()
 endforeach()
+
+# An int3 layer's int8 gate||up (the l0-int8 prompt pass on a tp card, pf_moe_i8.cl EXP_BITS 3): the item's tile form
+# chosen once before the group loop (the routed items' int3 loop and the shared expert's int4 loop each with constant
+# strides), an int3 tile's s4 operands straight from the planes. Every byte equal (qwen4exp_pf_glue_test --x3-against
+# i8); gate||up 0.949x / 0.935x / 0.932x at 512 / 2048 / 8192 rows. The source's down (pf_moe_i8dn_K320_N2560[_TBL]_X3)
+# is not registered: 1.008x / 1.019x / 1.007x, slower than the public binary.
+# Flash-Next int3 tp export (layers 0-11), b70-decode --prefill-backend l0-int8 at 4k: 4,034 -> 4,056 t/s, ids equal.
+foreach(_t "" _TBL)
+  add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
+endforeach()
