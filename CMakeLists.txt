@@ -20,14 +20,7 @@ endforeach()
 # strides), an int3 tile's s4 operands straight from the planes. Every byte equal (qwen4exp_pf_glue_test --x3-against
 # i8); gate||up 0.949x / 0.935x / 0.932x at 512 / 2048 / 8192 rows. The source's down (pf_moe_i8dn_K320_N2560[_TBL]_X3)
 # is not registered: 1.008x / 1.019x / 1.007x, slower than the public binary.
+# Flash-Next int3 tp export (layers 0-11), b70-decode --prefill-backend l0-int8 at 4k: 4,034 -> 4,056 t/s, ids equal.
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
-endforeach()
-
-# An int3 layer's l0 prompt-pass gate||up on a tp card (pf_moe_q4gemm.cl EXP_BITS 3): the weight tiles prefetched into
-# L1 two groups ahead at the item's own tile stride (an int3 tile's 416 bytes: lanes 0-6). Every byte equal
-# (qwen4exp_pf_glue_test --x3-against q4gemm); gate||up 0.907x / 0.938x / 0.980x at 512 / 2048 / 8192 rows. The
-# source's down (pf_moe_q4gemm_K320_N2560[_TBL]_X3) is not registered: 1.053x / 1.028x / 1.015x, slower.
-foreach(_t "" _TBL)
-  add_extra_form(pf_moe_q4gemm_K2560_N640_SILU${_t}_SHX_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_x3.cl)
 endforeach()
