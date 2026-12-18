@@ -19,6 +19,14 @@ rule; read it before writing a kernel here.
   `B70_EXTRA_KERNELS=0` runs the public binaries in the same build.
 - A form that does not pay stays a probe under `probes/` with its numbers in the commit message, not a registered form.
 
+## Every form's brief and commit go through the toolkit
+
+- README.md's "Xe2 toolkit" table lists every low-level technique with what it gave here. A brief for a form names it;
+  the writer reads it before writing and says in the hand-back and the commit, for each row, "used", "tried: <number>"
+  or "does not apply: <why>". The reviewer checks that answer against the kernel. A new measurement updates its row in
+  the same commit.
+- After a driver bump, README.md's "Driver bumps" steps run before the forms ship.
+
 ## Who writes a form (HARD RULE, owner 2026-12-16)
 
 - A form here is written ONLY by a Fable subagent (`model: fable`, `effort: medium`, a short write task: the kernel

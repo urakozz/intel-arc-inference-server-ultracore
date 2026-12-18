@@ -35,3 +35,37 @@ Named barriers beside the compiler's barriers (bmg-g31, IGC 2.43.9; probes/named
   a lane: word 2 r is row r of the left 16 columns (column = lane), word 2 r + 1 row r of the right 16, so two DPAS
   column blocks' accumulators convert straight into it. Inline vISA does the same:
   `lsc_store_block2d.ugm (M1, 1) flat[base,width-1,height-1,pitch-1,x,y] %0:d16.32x8nn`.
+
+## Xe2 toolkit (bmg-g31): what each low-level technique gave here
+
+Every form's brief names this section; the form's commit says, for each line below, "used", "tried: <number>" or
+"does not apply: <why>". Results hold for the driver they were measured on (IGC 2.43.x, compute-runtime 26.4x); the
+engine runs the newest runtime only, so a driver bump re-runs the probes a form depends on (see "Driver bumps").
+
+| Technique | How to reach it | Measured here | Untried / open |
+|---|---|---|---|
+| Named barriers (sync a subset of sub-groups on an id) | `named_barrier_init(n)` + `work_group_named_barrier`, or inline vISA `nbarrier` under the rule above | Reach the hardware (probes/named-barrier). Expert gate\|\|up k-loop: every named-barrier form lost to the split barrier, which IGC already lowers to named barrier 1 - two buffers on one barrier 1.26x, staging sub-groups 1.29x (8 + 2) to 2.52x (16 + 2), 1.68x with 16 compute at 256 GRF (PERF-PF-4 rejected there) | Prompt attention, a barrier per sub-group pair where no data crosses pairs (PERF-PF-10, Qwen3.8 + Inkling, probe first); verify GEMMs at 16-32 rows once a prompt form wins (PERF-DE-16) |
+| Split barrier (arrive early, wait late) | `intel_work_group_barrier_arrive` / `_wait` | Every sub-group staging on it at the Qwen4 gate\|\|up shape: 0.996 / 0.967 (16 column sub-groups) and 0.979 / 0.953 (8) of today's form at 4096 / 8192 rows (c505857) | Any public kernel with a stage-then-compute barrier pair |
+| 2D block loads, stores, prefetch (LSC) | `intel_sub_group_2d_block_read/prefetch_*`, `__builtin_IB_subgroup_block_write_flat_u16_m8k32v1`, vISA `lsc_*_block2d` | Stores are 1..8 rows x <= 64 B; the 8 x 32 bf16 store halves the down's store messages: down 0.82-0.93x, Qwen4 tp 4k 14,962 -> 15,217 (pf_moe_i8_dn, registered). Tile-strided prefetch: int3 l0 gate\|\|up 0.91-0.98x in the kernel but lost the model A/B (probes/int3-q4gemm). A prefetched two groups ahead: worse | V's four positions in one read (PERF-DE-18); HC down / up-mix rows by 2D reads (PERF-DE-19) |
+| 256-GRF mode | `-ze-opt-large-register-file` / the variant's GRF option | Qwen4, Flash-Next, Inkling merged where it wins; Qwen3.8 rows lose (PERF-157). 256 GRF halves threads an Xe-core (64 -> 32): count threads before any split | Every new hot form: A/B both modes |
+| Zero spills | the disassembly's spill size | A bound kernel with a spill loses; fixed on Qwen4 / Flash-Next (PERF-179). The int3 int8 gate\|\|up form wins despite 1,088 B (9f830d0) | Check every form |
+| int8 / int4 x int4 DPAS (367 / 734 TIOP/s) | `intel_sub_group_i8_i8_matrix_mad_k32`, int4 packed DPAS | int8 is the l0-int8 pass. W4A4 on main linears fails accuracy (PERF-116..118); kept where an exact step follows (indexer scores, drafter, candidate head) | The reserved lossy lever (owner) |
+| A second DPAS against a constant matrix (int4 zero point) | DPAS with a constant B | Not bitwise (PERF-208 rejected) | - |
+| Inline vISA | `__asm__` with vISA text | Mixed int / float sources: a `mad` with an int32 src2 is refused by IGA, a `mul` with an int32 source runs but is wrong (no conversion) - convert with `mov` first (probes/dn-rescale). Software-pipelined down (next group's DPAS beside this group's rescale): every byte equal but 1.08-1.49x (probes/dn-pipe) - the XVE's other threads already fill the XMX | Nibble decode on byte regions for the int4 decode loop (PERF-DE-17) |
+| Cache control (L1 / L3 hints, non-allocating writes, warming) | LSC cache-control load / store variants | Fewer dirty lines ahead of the expert stream: negative (PERF-145); next layer's small tensors warmed: level (PERF-143) | Next MoE layer's experts prefetched during attention (PERF-142, Qwen4 / Flash-Next) |
+| Local memory staging and image block reads | SLM double buffer, image reads of B | Inkling FP-code expert GEMM merged (+1.2 %, gate\|\|up 202 -> 181 ms); rejected on Qwen4 / Flash-Next (PERF-128) | - |
+| Sub-group size | `intel_reqd_sub_group_size` | Only 16 and 32 exist on bmg-g31 | - |
+| Copy engines | L0 copy queues | BMG has one copy engine: a second copy queue cannot pay | - |
+
+## Driver bumps
+
+- The engine supports only the newest Intel runtime (host and image the same version); an older driver is not
+  supported once a newer one is out, so no form keeps a path for an older compiler.
+- After every compute-runtime / IGC bump, before the forms ship: rebuild, run every registered form's byte test
+  against its public binary and its paired bench, and re-run the probes behind the rules above (`run_mix.sh` for the
+  barrier bit, `run_shapes.sh` for the store shapes, `run_mt.sh` for mixed sources). A rule the new compiler no longer
+  needs (a fixed IGC defect, a new store shape, a new builtin) is updated here, and every technique that lost on the
+  old compiler gets one re-probe: a compiler that schedules differently can turn a loss into a win.
+- New builtins, extensions or vISA instructions in a release are read from its notes and IGC's commits and added to the
+  table as "untried".
+
