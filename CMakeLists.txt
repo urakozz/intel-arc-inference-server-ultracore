@@ -15,20 +15,19 @@ foreach(_v K512_N2048 K256_N2048 K320_N2560 K640_N2560)
   endforeach()
 endforeach()
 
-# An int3 layer's int8 experts (the l0-int8 prompt pass on a tp card, pf_moe_i8.cl EXP_BITS 3): the item's tile form
+# An int3 layer's int8 gate||up (the l0-int8 prompt pass on a tp card, pf_moe_i8.cl EXP_BITS 3): the item's tile form
 # chosen once before the group loop (the routed items' int3 loop and the shared expert's int4 loop each with constant
-# strides), an int3 tile's s4 operands straight from the planes. Every byte the public binary's by construction; not
-# yet byte-tested or benched on the card (qwen4exp_pf_glue_test --moe-i8-x3 with and without B70_EXTRA_KERNELS=0).
-# pf_moe_i8dn_K320_N2560[_TBL] (the int4 down) keeps pf_moe_i8_dn.cl above.
+# strides), an int3 tile's s4 operands straight from the planes. Every byte equal (qwen4exp_pf_glue_test --x3-against
+# i8); gate||up 0.949x / 0.935x / 0.932x at 512 / 2048 / 8192 rows. The source's down (pf_moe_i8dn_K320_N2560[_TBL]_X3)
+# is not registered: 1.008x / 1.019x / 1.007x, slower than the public binary.
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
-  add_extra_form(pf_moe_i8dn_K320_N2560${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
 endforeach()
 
-# An int3 layer's l0 prompt-pass expert GEMMs on a tp card (pf_moe_q4gemm.cl EXP_BITS 3): the weight tiles prefetched
-# into L1 two groups ahead at the item's own tile stride (an int3 tile's 416 bytes: lanes 0-6). The same words and
-# DPAS chain; not yet byte-tested or benched on the card.
+# An int3 layer's l0 prompt-pass gate||up on a tp card (pf_moe_q4gemm.cl EXP_BITS 3): the weight tiles prefetched into
+# L1 two groups ahead at the item's own tile stride (an int3 tile's 416 bytes: lanes 0-6). Every byte equal
+# (qwen4exp_pf_glue_test --x3-against q4gemm); gate||up 0.907x / 0.938x / 0.980x at 512 / 2048 / 8192 rows. The
+# source's down (pf_moe_q4gemm_K320_N2560[_TBL]_X3) is not registered: 1.053x / 1.028x / 1.015x, slower.
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_q4gemm_K2560_N640_SILU${_t}_SHX_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_x3.cl)
-  add_extra_form(pf_moe_q4gemm_K320_N2560${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_x3.cl)
 endforeach()
