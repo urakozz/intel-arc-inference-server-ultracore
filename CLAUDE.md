@@ -24,8 +24,9 @@ rule; read it before writing a kernel here.
 Every Ultracore form rounds to bf16 with the hardware convert (`intel_convert_bfloat16_as_ushort`), never the
 software `rne_bf16`, wherever its bytes equal the public binary's (every finite, infinite and subnormal value; a
 NaN's word may differ, except where the public code pins NaN, e.g. the drafters' 0x7FC0, which the form keeps).
-Where that does not hold or does not win its paired bench, the public form stays. The public repo is not widened:
-it keeps only the hardware rounding it already has.
+Where that does not hold or does not win its paired bench, the public form stays. A kernel that cannot be an
+Ultracore form at all (the override cannot reach it, or no form of it ships) gets the hardware rounding in the public
+kernel instead, where its bytes hold: hardware rounding everywhere it is possible, private first, public otherwise.
 
 ## Every form's brief and commit go through the toolkit
 
