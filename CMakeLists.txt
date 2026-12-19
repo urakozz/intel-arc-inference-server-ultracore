@@ -24,3 +24,41 @@ endforeach()
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
 endforeach()
+
+# pf_moe_q4gemm_e1 (the l0 prompt pass's bf16 expert down on the E1 register plan): 8-row x 32-column output stores
+# (16 store messages a sub-group become 8) and the hardware's bf16 rounding in place of rne_bf16. Qwen4-35B-A3B one
+# card K512_N2048, its tp card K256_N2048, Flash-Next one card K640_N2560, its tp card K320_N2560; every byte equal
+# to the public binary (qwen4exp_pf_glue_test --form-against, 2048 / 4096 / 8192 rows), the paired bench's B / A:
+# Qwen4 one card 0.80-0.87x, its tp card 0.60-0.70x, Flash-Next one card 0.84-0.94x, its tp card 0.71-0.75x.
+foreach(_v K512_N2048 K256_N2048 K640_N2560 K320_N2560)
+  foreach(_t "" _TBL)
+    # the public K640_N2560_TBL is not on the E1 plan (no NODB / PF_W / PF_A / AK16 on its command line): no form
+    if(NOT "${_v}${_t}" STREQUAL "K640_N2560_TBL")
+      add_extra_form(pf_moe_q4gemm_${_v}${_t} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_e1.cl)
+    endif()
+  endforeach()
+endforeach()
+# The same source's gate||up _AIX (the SiLU chain's three bf16 roundings a value by the hardware conversion): every
+# byte equal, 0.977-0.990x (Qwen4-35B-A3B one card K2048_N1024, its tp card K2048_N512). The _SHX binaries lost with
+# the same change (1.07-1.17x, Qwen4 and Flash-Next, one card and tp card): not registered.
+foreach(_t "" _TBL)
+  foreach(_v K2048_N1024 K2048_N512)
+    add_extra_form(pf_moe_q4gemm_${_v}_SILU${_t}_AIX SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_e1.cl)
+  endforeach()
+endforeach()
+
+# pf_moe_i8_gu (the l0-int8 prompt pass's int4 gate||up + SiLU + int8 h): the weight loads out of the DPAS's way
+# (GU_W 2, the 256-GRF binaries: the next group's tiles and scales read while this one computes; GU_W 1, the 128-GRF
+# binaries: read at the group's top, converted after the barrier arrive) and the SiLU chain's bf16 roundings by the
+# hardware conversion (GU_HW_RNE). Qwen4-35B-A3B one card K2048_N1024 and its tp card K2048_N512 (GU_W 2), Flash-Next
+# one card K2560_N1280 and its tp card K2560_N640 (GU_W 1); the bf16-operand binaries and the _F32 ones. Every byte
+# equal to the public binary (qwen4exp_pf_glue_test --moe-i8-against, int8 h + scales and bf16 h, 2048 / 4096 / 8192
+# rows), the gate||up's B / A: Qwen4 one card 0.973-0.975x, its tp card 0.971-0.976x, Flash-Next one card
+# 0.982-0.997x, its tp card 0.947-0.977x. GU_W 2: 256 GRF, no spill; GU_W 1 K2560_N640: 640 B (the public 704 B).
+foreach(_v K2048_N1024 K2048_N512 K2560_N1280 K2560_N640)
+  foreach(_t "" _TBL)
+    foreach(_f "" _F32)
+      add_extra_form(pf_moe_i8gu_${_v}${_t}${_f} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_gu.cl)
+    endforeach()
+  endforeach()
+endforeach()
