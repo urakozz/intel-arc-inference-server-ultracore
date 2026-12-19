@@ -112,8 +112,8 @@ ctest_regex() {
   python3 -c '
 import json, os, sys
 want = set(sys.stdin.read().split())
-names = [t["name"] for t in json.load(open(sys.argv[1]))["tests"]
-         if t.get("command") and os.path.basename(t["command"][0]) in want]
+names = [t["name"] for t in json.load(open(sys.argv[1]))["tests"]   # the executable, or a launcher then it
+         if want & {os.path.basename(c) for c in t.get("command", [])[:2]}]
 print("^(" + "|".join(sorted(names)) + ")$" if names else "")' "$OUT/ctest.json"
 }
 # ctest log -> "<test> pass|fail|skip"
@@ -133,13 +133,13 @@ step_bytes() {
   python3 - "$OUT" <<'PY'
 import json, os, sys
 out = sys.argv[1]
-exe = {t["name"]: os.path.basename(t["command"][0]) for t in json.load(open(out + "/ctest.json"))["tests"] if t.get("command")}
+exe = {t["name"]: {os.path.basename(c) for c in t["command"][:2]} for t in json.load(open(out + "/ctest.json"))["tests"] if t.get("command")}
 res = dict(l.split() for l in open(out + "/bytes_forms.txt"))
 with open(out + "/bytes.txt", "w") as f:
     for l in open(out + "/source_tests.txt"):
         s, e = l.split()
         for t, r in sorted(res.items()):
-            if exe.get(t) == e:
+            if e in exe.get(t, ()):
                 f.write(f"{s} {t} {r}\n")
 PY
   # a failing test: the public binaries alone, then each of its sources' shadow forms alone
