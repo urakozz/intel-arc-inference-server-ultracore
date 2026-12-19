@@ -37,3 +37,19 @@ foreach(_v K512_N2048 K256_N2048 K640_N2560 K320_N2560)
     add_extra_form(pf_moe_q4gemm_${_v}${_t} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_e1.cl)
   endforeach()
 endforeach()
+
+# pf_moe_i8_gu (the l0-int8 prompt pass's int4 gate||up + SiLU + int8 h): the weight loads out of the DPAS's way
+# (GU_W 2, the 256-GRF binaries: the next group's tiles and scales read while this one computes; GU_W 1, the 128-GRF
+# binaries: read at the group's top, converted after the barrier arrive) and the SiLU chain's bf16 roundings by the
+# hardware conversion (GU_HW_RNE). Qwen4-35B-A3B one card K2048_N1024 and its tp card K2048_N512 (GU_W 2), Flash-Next
+# one card K2560_N1280 and its tp card K2560_N640 (GU_W 1); the bf16-operand binaries and the _F32 ones. Written, not
+# yet built, byte-tested or benched on the card: qwen4exp_pf_glue_test --moe-i8-against <this build's kernel dir>
+# (the _TBL binaries: int8 h + scales and bf16 h, every byte, A B / B A) and --fp32-ops (the _F32 binaries against
+# the CPU reference, through the form).
+foreach(_v K2048_N1024 K2048_N512 K2560_N1280 K2560_N640)
+  foreach(_t "" _TBL)
+    foreach(_f "" _F32)
+      add_extra_form(pf_moe_i8gu_${_v}${_t}${_f} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_gu.cl)
+    endforeach()
+  endforeach()
+endforeach()
