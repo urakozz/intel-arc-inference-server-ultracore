@@ -10,7 +10,7 @@
 # hw_round_bf16.h says how the wrapper replaces the rounding without touching the public source.
 #
 # Not shadowed: a variant a hand-written form already holds (it rounds in hardware itself), and the variants of the
-# tables on the list's `skip-tables` line.
+# tables on the list's `skip-tables` line (a source with tables=all keeps those too).
 #   -DB70_HW_ROUND=OFF           no shadow form at all
 #   -DB70_HW_ROUND_ONLY=<regex>  only the listed sources that match (one source's forms alone, for a model A/B)
 # Written at configure time, in the kernel directory:
@@ -41,10 +41,12 @@ function(_hw_round_headers FILE OUT)
   set(${OUT} ${found} PARENT_SCOPE)
 endfunction()
 
-# hw_round_source(<source under src/kernels> [local=<rne8|f2bf|rbf>] [bf16f=own] [only=<regex>] [skip=<regex>])
+# hw_round_source(<source under src/kernels> [local=<rne8|f2bf|rbf>] [bf16f=own] [tables=all] [only=<regex>]
+#                 [skip=<regex>])
 function(hw_round_source SRC)
   set(local "")
   set(bf16f "")
+  set(tables "")
   set(only "")
   set(skip "")
   foreach(a IN LISTS ARGN)
@@ -52,8 +54,10 @@ function(hw_round_source SRC)
       set(${CMAKE_MATCH_1} "${CMAKE_MATCH_2}")
     elseif(a STREQUAL "bf16f=own")
       set(bf16f own)
+    elseif(a STREQUAL "tables=all")
+      set(tables all)
     else()
-      message(FATAL_ERROR "hw_round.list: ${SRC}: '${a}' is not local=, bf16f=own, only= or skip=")
+      message(FATAL_ERROR "hw_round.list: ${SRC}: '${a}' is not local=, bf16f=own, tables=all, only= or skip=")
     endif()
   endforeach()
   if(local AND NOT local MATCHES "^(rne8|f2bf|rbf)$")
@@ -87,7 +91,7 @@ function(hw_round_source SRC)
   set(made "")
   foreach(name IN LISTS names)
     get_property(table GLOBAL PROPERTY B70_VARIANT_TABLE_OF_${name})
-    if(TARGET kernel_extra_${name} OR (table AND table IN_LIST skip_tables)
+    if(TARGET kernel_extra_${name} OR (table AND table IN_LIST skip_tables AND NOT tables)
        OR (only AND NOT name MATCHES "${only}") OR (skip AND name MATCHES "${skip}"))
       continue()
     endif()

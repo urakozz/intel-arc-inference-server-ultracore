@@ -2,7 +2,7 @@
 # them, hw_round_bf16.h is the override, run_hw_round.sh checks and times them and writes the keep / drop table).
 #
 #   skip-tables <table>...          variants of these kernel tables get no shadow form (models nobody runs)
-#   source <path under src/kernels> [local=rne8|f2bf|rbf] [bf16f=own] [only=<regex>] [skip=<regex>]
+#   source <path under src/kernels> [local=rne8|f2bf|rbf] [bf16f=own] [tables=all] [only=<regex>] [skip=<regex>]
 #       every variant built from that source (only= / skip= narrow it by variant name; no [ ] or ; in a regex here).
 #       The filters below leave out the variants whose defines compile no rounding call at all (their shadow form
 #       would be the public code again); run_hw_round.sh spills counts a source's forms with the public binary's
@@ -10,6 +10,7 @@
 #       local= : the source's own rounding function, replaced by name (one a source; hw_round_bf16.h).
 #       bf16f=own : the listed variants define bf16f themselves and include no bf16.h (the wrong setting does not
 #       compile).
+#       tables=all : the source's variants of the skip-tables tables get their forms too.
 #   test <executable>               the source's own kernel test (the byte check: its ctest runs with the shadow forms
 #                                   loaded, and with B70_EXTRA_KERNELS=0 where one fails). The build also writes every
 #                                   test that depends on a shadowed variant to <kernel dir>/hw_round_tests.txt.
@@ -168,11 +169,42 @@ source vision/vis_flash_attn.cl
 test vis_flash_attn_test
 source vision/vis_epi.cl
 
+# ---- sources with a hardware-convert define of their own: the variants built with it off ----
+# (pf_int8.cl I8_CVT, pf_gdn_intra.cl / pf_gdn_scan.cl GDN_CVT, kol_pf_attn.cl CVT, pf_moe_q4gemm.cl's and
+# pf_moe_w4a8.cl's SiLU chain, pf_moe_i8.cl's SiLU chain: the override reaches rne_bf16 where the define leaves it.)
+source prefill/pf_int8.cl only=_HCFIN_|_skred_B16$
+test qwen4exp_pf_kernels_test
+source prefill/pf_gdn_intra.cl
+test gdn_chunk_test
+test qwen4exp_pf_gdn_bundle_test
+source prefill/pf_gdn_scan.cl
+test gdn_chunk_test
+test gdn_scan_split_test
+test qwen4exp_pf_gdn_bundle_test
+source kolibri/kol_pf_attn.cl
+test inkling2_pf_attn_test
+test inkling2_kv8_test
+test inkling2_pool_kernels_test
+source prefill/pf_moe_q4gemm.cl
+test qwen4exp_pf_glue_test
+test inkling2_pf_moe_test
+source prefill/pf_moe_w4a8.cl only=_K2048_N1024$
+test inkling2_pf_moe_test
+source prefill/pf_moe_i8.cl skip=^pf_moe_i8dn
+test qwen4exp_pf_glue_test
+test qwen4exp_pf_kernels_test
+
+# ---- weight dequant at load, the tap mean, Kolibri-1's norms and attention prep ----
+source prefill/dequant.cl
+test dequant_test
+source prefill/pf_dequant_slab.cl skip=^pf_ink_slab
+test pf_dequant_slab_test
+source prefill/slab_dequant_int4.cl
+test qwen4exp_pf_kernels_test
+source tap_mean.cl
+test tap_mean_test
+source kolibri/kol_prep.cl tables=all
+test kolibri_kernels_test
+
 # ---- not listed ----
-# Public sources with a hardware-convert define of their own; most of their built variants leave it off and round in
-# software, and the override reaches them the same way (one `source` line each) if they are wanted here:
-#   prefill/pf_int8.cl (I8_CVT), prefill/pf_gdn_intra.cl, prefill/pf_gdn_scan.cl (GDN_CVT), lfm3/lfm3_conv.cl,
-#   kolibri/kol_pf_attn.cl (CVT), prefill/pf_moe_q4gemm.cl, prefill/pf_moe_w4a8.cl, prefill/pf_moe_i8.cl.
-# Weight dequant at load (prefill/dequant.cl, pf_dequant_slab.cl, slab_dequant_int4.cl), tap_mean.cl and
-# kolibri/kol_prep.cl (Kolibri-1 and d1 only): not a prompt-pass or decode epilogue of a model in use; the override
-# reaches them too.
+# lfm3/lfm3_conv.cl: every built variant is LFM3's and sets CVT 1 (the hardware convert in the public binary).

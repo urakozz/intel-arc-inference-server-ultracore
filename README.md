@@ -54,6 +54,9 @@ to the public source:
   against the public statements over all 2^32 bit patterns), prints spills, runs each source's tests with the forms
   loaded and each `bench` line in pairs against `B70_EXTRA_KERNELS=0`, and writes `keep_drop.tsv`. A source that loses
   or whose bytes differ leaves the list; one that wins in part keeps its winners through `only=` / `skip=`.
+- The list also holds the public sources that have a hardware-convert define of their own (`I8_CVT`, `GDN_CVT`,
+  `CVT`) for the variants built with it off, the weight dequant at load, the tap mean and Kolibri-1's `kol_prep.cl`
+  (`tables=all`: the one source whose forms are built for a `skip-tables` table).
 - `-DB70_HW_ROUND=OFF` builds none of them; `-DB70_HW_ROUND_ONLY=<regex>` one source's alone (a model A/B of it).
 - When a listed public source changes, its shadow forms rebuild from the new source by themselves: no stale private
   code, only the bytes and the bench to re-run.
