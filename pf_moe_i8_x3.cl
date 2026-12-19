@@ -11,6 +11,10 @@
 //   words, no array.
 // - The down (WGR 2, DN_A8): an active sub-group runs all four 8-row blocks (row part 1 runs only on a full item), so
 //   the public per-block test is the hoisted act, as pf_moe_i8_dn.cl here.
+// - X3_HW_RNE 1 (default): the SiLU chain's three bf16 roundings a value by the hardware conversion
+//   (intel_convert_bfloat16_as_ushort, one mov a register) in place of bf16.h's rne_bf16, as pf_moe_i8_gu.cl's
+//   GU_HW_RNE: the same word for every finite value, the infinities and the denormals; a NaN's word may differ (the
+//   table index stays a ushort). X3_HW_RNE 0 keeps rne_bf16, the form as it was registered.
 // The shared expert's items run the public int4 loop, so one binary still serves the whole item list.
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #pragma OPENCL EXTENSION cl_intel_subgroups : enable
@@ -45,6 +49,9 @@
 #ifndef DN_A8
 #define DN_A8 0
 #endif
+#ifndef X3_HW_RNE
+#define X3_HW_RNE 1
+#endif
 #define SG 16
 #define NONE 0xFFFFFFFFu
 #define GROUP 64
@@ -66,6 +73,12 @@
 
 enum LSC_LDCC { LSC_LDCC_DEFAULT, LSC_LDCC_L1UC_L3UC, LSC_LDCC_L1UC_L3C, LSC_LDCC_L1C_L3UC, LSC_LDCC_L1C_L3C };
 void __builtin_IB_lsc_prefetch_global_uint(const __global uint* base, int off, enum LSC_LDCC c);
+
+#if X3_HW_RNE
+#define X3_RNE(f) intel_convert_bfloat16_as_ushort(f)
+#else
+#define X3_RNE(f) rne_bf16(f)
+#endif
 
 // a routed block's address (the _TBL binaries: W the layer's table row, block e's address at W[e])
 #if Q4_EXPERT_TABLE
@@ -229,7 +242,7 @@ __kernel void pf_moe_i8_gu(__global const uint* restrict items, __global const u
     for (int p = 0; p < NB / 2; ++p) {
       const float8 gv = acc[a][2 * p], uv = acc[a][2 * p + 1];
       float8 hv;
-#define PF_SILU_ROW(r) hv.s##r = bf16f(rne_bf16(bf16f(sig[rne_bf16(gv.s##r)]) * bf16f(rne_bf16(uv.s##r))));
+#define PF_SILU_ROW(r) hv.s##r = bf16f(X3_RNE(bf16f(sig[X3_RNE(gv.s##r)]) * bf16f(X3_RNE(uv.s##r))));
       PF_SILU_ROW(0) PF_SILU_ROW(1) PF_SILU_ROW(2) PF_SILU_ROW(3) PF_SILU_ROW(4) PF_SILU_ROW(5) PF_SILU_ROW(6)
       PF_SILU_ROW(7)
 #undef PF_SILU_ROW

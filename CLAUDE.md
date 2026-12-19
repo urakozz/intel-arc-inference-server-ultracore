@@ -27,6 +27,8 @@ NaN's word may differ, except where the public code pins NaN, e.g. the drafters'
 Where that does not hold or does not win its paired bench, the public form stays. A kernel that cannot be an
 Ultracore form at all (the override cannot reach it, or no form of it ships) gets the hardware rounding in the public
 kernel instead, where its bytes hold: hardware rounding everywhere it is possible, private first, public otherwise.
+`hw-round/` carries this to the public kernels no hand-written form holds (README.md, "Hardware bf16 rounding for the
+public kernels"): a `source` line in `hw-round/hw_round.list`, checked and timed by `hw-round/run_hw_round.sh`.
 
 ## Every form's brief and commit go through the toolkit
 
