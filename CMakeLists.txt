@@ -24,3 +24,16 @@ endforeach()
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
 endforeach()
+
+# pf_moe_q4gemm_e1 (the l0 prompt pass's bf16 expert down on the E1 register plan): 8-row x 32-column output stores
+# (16 store messages a sub-group become 8) and the hardware's bf16 rounding in place of rne_bf16 (E1_HW_RNE 0 keeps
+# rne_bf16: the store shape alone). Qwen4-35B-A3B one card K512_N2048, its tp card K256_N2048, Flash-Next one card
+# K640_N2560, its tp card K320_N2560. Written, not yet built, byte-tested or benched on the card: the byte test and
+# the paired bench are the engine's qwen4exp_pf_glue_test --form-against (every byte equal, A B / B A); the public
+# tests that hold the same bytes through this form are its --q4m (against the _CVT0 twins) and its default run's
+# plan part (against the _DB twins).
+foreach(_v K512_N2048 K256_N2048 K640_N2560 K320_N2560)
+  foreach(_t "" _TBL)
+    add_extra_form(pf_moe_q4gemm_${_v}${_t} SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_q4gemm_e1.cl)
+  endforeach()
+endforeach()
