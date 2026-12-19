@@ -41,7 +41,8 @@ kernel instead, where its bytes hold: hardware rounding everywhere it is possibl
 - A form here is written ONLY by a Fable subagent (`model: fable`, `effort: medium`, a short write task: the kernel
   and its `add_extra_form` line), then reviewed by an Opus subagent (bytes against the basic variant, registers and
   spills, barriers, the disassembly where it matters) before the paired bench or a merge. Opus and Sonnet never write
-  kernel source here; they write the engine's basic forms, host code, tests and benches.
+  kernel source, here or in the engine (owner 2026-12-18: the engine's basic kernels are written by Fable too); they
+  write host code, tests and benches.
 - A form starts from a basic variant that already runs correctly in the engine: a model or mode is brought up on
   basic kernels first, then its hot kernels get forms here one at a time.
 - These forms are what the Docker image and the tarball ship; the public engine builds and runs without them.
@@ -65,4 +66,5 @@ kernel instead, where its bytes hold: hardware rounding everywhere it is possibl
 - `~/CLionProjects/intel-arc-inference-server-tools/tools/box.sh sync` (from an engine checkout or worktree) copies this
   repository into that tree's `kernels-extra/` on the box (`B70_ULTRACORE` in the engine main checkout's `.env`).
 - The public engine repo never names this repository and never carries named-barrier or vISA code.
-- Commits are signed, no trailers: `git -c gpg.program=$(brew --prefix)/bin/gpg commit -S -m "..."`. The owner pushes.
+- Commits are signed, no trailers: `git -c gpg.program=$(brew --prefix)/bin/gpg commit -S -m "..."`. A form that
+  passed its review is committed and pushed without asking (private repo, owner 2026-12-17).
