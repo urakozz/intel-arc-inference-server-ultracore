@@ -22,9 +22,8 @@ endforeach()
 # is not registered: 1.008x / 1.019x / 1.007x, slower than the public binary.
 # Flash-Next int3 tp export (layers 0-11), b70-decode --prefill-backend l0-int8 at 4k: 4,034 -> 4,056 t/s, ids equal.
 # Those numbers are with rne_bf16 in the SiLU chain (X3_HW_RNE 0). The chain's three roundings a value are now the
-# hardware convert (X3_HW_RNE 1, the source's default): written, not yet built, byte-tested or benched on the card;
-# --x3-against i8 again (every byte, then the paired gate||up times), and the source's default goes back to 0 if
-# either does not hold.
+# hardware convert (X3_HW_RNE 1, the source's default): every byte equal (--x3-against i8), gate||up 0.949x / 0.931x /
+# 0.928x at 512 / 2048 / 8192 rows (0.949 / 0.935 / 0.932 with rne_bf16).
 foreach(_t "" _TBL)
   add_extra_form(pf_moe_i8gu_K2560_N640${_t}_X3 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/pf_moe_i8_x3.cl)
 endforeach()
