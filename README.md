@@ -36,6 +36,28 @@ Named barriers beside the compiler's barriers (bmg-g31, IGC 2.43.9; probes/named
   column blocks' accumulators convert straight into it. Inline vISA does the same:
   `lsc_store_block2d.ugm (M1, 1) flat[base,width-1,height-1,pitch-1,x,y] %0:d16.32x8nn`.
 
+## Hardware bf16 rounding for the public kernels (hw-round/)
+
+The public kernels round fp32 to bf16 in software (`rne_bf16` of the engine's bf16.h, q4_hc.cl's `rne8`, the drafters'
+`f2bf` / `rbf`). `hw-round/` gives the listed ones the hardware convert without a hand-written form and without a change
+to the public source:
+- `hw_round.list` names public sources. `hw_round.cmake` (included at the end of CMakeLists.txt) builds, for every
+  variant of a listed source that no form above holds, `extra_<variant>` from a generated two-line wrapper -
+  `#include "hw_round_bf16.h"`, then the public source - with the variant's own defines and options, registered like
+  `add_extra_form` (`extra_forms.txt`; `B70_EXTRA_KERNELS=0` runs the public binary).
+- `hw_round_bf16.h` takes the public bf16.h's include guard and defines its two functions with the hardware convert, so
+  the public source's own include adds nothing whatever the include order. A source's own rounding function is replaced
+  by name (`local=` in the list): the name becomes a macro whose first expansion, the public definition, keeps the
+  software body under `<name>_sw`, and every later one calls the hardware function. The drafters' NaN handling stays
+  (f2bf: every NaN to 0x7FC0), so their bytes hold for NaN too; elsewhere only a NaN's word may differ.
+- `run_hw_round.sh` (on the box, from the engine tree) builds the forms, runs `hw_round_check.cl` (the four functions
+  against the public statements over all 2^32 bit patterns), prints spills, runs each source's tests with the forms
+  loaded and each `bench` line in pairs against `B70_EXTRA_KERNELS=0`, and writes `keep_drop.tsv`. A source that loses
+  or whose bytes differ leaves the list; one that wins in part keeps its winners through `only=` / `skip=`.
+- `-DB70_HW_ROUND=OFF` builds none of them; `-DB70_HW_ROUND_ONLY=<regex>` one source's alone (a model A/B of it).
+- When a listed public source changes, its shadow forms rebuild from the new source by themselves: no stale private
+  code, only the bytes and the bench to re-run.
+
 ## Xe2 toolkit (bmg-g31): what each low-level technique gave here
 
 Every form's brief names this section; the form's commit says, for each line below, "used", "tried: <number>" or
@@ -55,6 +77,7 @@ engine runs the newest runtime only, so a driver bump re-runs the probes a form 
 | Cache control (L1 / L3 hints, non-allocating writes, warming) | LSC cache-control load / store variants | Fewer dirty lines ahead of the expert stream: negative (PERF-145); next layer's small tensors warmed: level (PERF-143) | Next MoE layer's experts prefetched during attention (PERF-142, Qwen4 / Flash-Next) |
 | Local memory staging and image block reads | SLM double buffer, image reads of B | Inkling FP-code expert GEMM merged (+1.2 %, gate\|\|up 202 -> 181 ms); rejected on Qwen4 / Flash-Next (PERF-128) | - |
 | Sub-group size | `intel_reqd_sub_group_size` | Only 16 and 32 exist on bmg-g31 | - |
+| Hardware fp32 -> bf16 convert | `intel_convert_bfloat16_as_ushort`, `intel_convert_bfloat16<N>_as_ushort<N>` (one mov to a :bf register for bf16.h's two shifts, an and and two adds) | In the hand forms' epilogues and SiLU chains, never timed alone. As shadow forms of the public sources (hw-round/): written, not yet built or timed | Each source of hw-round/hw_round.list, kept where its paired bench wins |
 | Copy engines | L0 copy queues | BMG has one copy engine: a second copy queue cannot pay | - |
 
 ## Driver bumps

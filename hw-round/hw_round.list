@@ -1,0 +1,178 @@
+# The public kernel sources whose variants get a shadow form with the hardware's bf16 rounding (hw_round.cmake builds
+# them, hw_round_bf16.h is the override, run_hw_round.sh checks and times them and writes the keep / drop table).
+#
+#   skip-tables <table>...          variants of these kernel tables get no shadow form (models nobody runs)
+#   source <path under src/kernels> [local=rne8|f2bf|rbf] [bf16f=own] [only=<regex>] [skip=<regex>]
+#       every variant built from that source (only= / skip= narrow it by variant name; no [ ] or ; in a regex here).
+#       The filters below leave out the variants whose defines compile no rounding call at all (their shadow form
+#       would be the public code again); run_hw_round.sh spills counts a source's forms with the public binary's
+#       code, so a variant that stops or starts rounding shows there.
+#       local= : the source's own rounding function, replaced by name (one a source; hw_round_bf16.h).
+#       bf16f=own : the listed variants define bf16f themselves and include no bf16.h (the wrong setting does not
+#       compile).
+#   test <executable>               the source's own kernel test (the byte check: its ctest runs with the shadow forms
+#                                   loaded, and with B70_EXTRA_KERNELS=0 where one fails). The build also writes every
+#                                   test that depends on a shadowed variant to <kernel dir>/hw_round_tests.txt.
+#   bench <command, from the tree>  a kernel bench of that source: run in pairs, B70_EXTRA_KERNELS=0 against this
+#                                   source's shadow forms alone. The flags are the tests' own; none of these lines has
+#                                   run yet. A source without one is timed through its model: add
+#                                   `bench build/src/cli/b70-decode <model> --bench --prefill-length 4096 --tg 512 ...`.
+# A source that loses its paired bench, or whose bytes do not hold, leaves this list (the public form stays); a
+# source that wins only in part keeps the winning variants through only= / skip=.
+
+skip-tables kolibri kolibri_verify kolibri_prefill lfm3
+
+# ---- prompt pass: Qwen3.8-27B (and the pieces every model's prompt pass reuses) ----
+source prefill/pf_prep.cl
+test pf_prep_test
+source prefill/pf_norm_fused.cl skip=_finish_quant_K5120_G20_F32$|_SP0_G20_F32$
+test pf_norm_fused_test
+source prefill/pf_attn_prep.cl
+test pf_attn_prep_kvo_test
+source prefill/pf_attn.cl
+test pf_attn_test
+source prefill/pf_flash_attn.cl skip=^pf_flash_merge
+test pf_flash_attn_test
+source prefill/pf_gated_head.cl
+test gdn_chunk_test
+source prefill/pf_gdn_conv.cl
+test gdn_conv_test
+source prefill/pf_gdn_front.cl
+test gdn_front_test
+source prefill/pf_gdn_wy.cl
+test gdn_wy_test
+source prefill/pf_gemm.cl only=_B16|_HCFIN|_NA|_SILU
+test pf_gemm_test
+source prefill/pf_gemm_q4.cl
+test pf_gemm_test
+source prefill/pf_gemm_small.cl only=_SILU
+test pf_gemm_test
+source prefill/pf_tp.cl
+test tp_kernels_test
+
+# ---- prompt pass: Qwen4-35B-A3B and Flash-Next ----
+source qwen4exp/q4_pf_attn.cl
+test qwen4exp_kv8_i8sq_test
+bench build/tests/qwen4exp_pf_sparse_test --bench
+bench build/tests/qwen4exp_kv8_i8sq_test --bench
+source qwen4exp/q4_pf_moe.cl
+test qwen4exp_pf_glue_test
+source qwen4exp/q4_pf_ple.cl
+test qwen4exp_pf_kernels_test
+source qwen4exp/q4_exp_rot.cl
+test qwen4exp_kernels_test
+
+# ---- prompt pass: Inkling ----
+source inkling2/ink_glue.cl
+test inkling2_ops_gpu_test
+bench build/tests/inkling2_ops_gpu_test --bench-fused
+source inkling2/ink_prep.cl
+test inkling2_pf_attn_test
+source kolibri/kol_pf_moe.cl
+test inkling2_pf_moe_test
+bench build/tests/inkling2_pf_moe_test --bench
+source prefill/pf_moe_gemm.cl
+test inkling2_pf_moe_test
+
+# ---- decode and verify: Qwen4-35B-A3B and Flash-Next ----
+# q4_hc.cl serves both passes: the decode rows and the prompt pass's hyper-connection kernels.
+source qwen4exp/q4_hc.cl local=rne8
+test qwen4exp_kernels_test
+test qwen4exp_pf_kernels_test
+bench build/tests/qwen4exp_kernels_test --bench-hc-norm
+bench build/tests/qwen4exp_kernels_test --bench-hc-rows
+bench build/tests/qwen4exp_kernels_test --bench-hc-rows flash-next
+bench build/tests/qwen4exp_kernels_test --bench-hc-tail
+bench build/tests/qwen4exp_pf_kernels_test --bench-hc
+bench build/tests/qwen4exp_pf_kernels_test --bench-hc-down
+source qwen4exp/q4_moe.cl
+test qwen4exp_kernels_test
+bench build/tests/qwen4exp_kernels_test --bench-moe
+bench build/tests/qwen4exp_kernels_test --bench-moe flash-next
+source qwen4exp/q4_moe_union.cl
+test qwen4exp_moe_union_test
+test qwen4exp_moe_plan_test
+source qwen4exp/q4_mtp.cl
+test qwen4exp_kernels_test
+source qwen4exp/q4_ple.cl
+test qwen4exp_kernels_test
+bench build/tests/qwen4exp_kernels_test --bench-ple-rows
+source qwen4exp/q4_qsa.cl
+test qwen4exp_kernels_test
+bench build/tests/qwen4exp_kernels_test --bench-qsa-dpas
+source qwen4exp/q4_qsa_attn.cl
+test qwen4exp_kv8_test
+bench build/tests/qwen4exp_kv8_test --bench
+bench build/tests/qwen4exp_kernels_test --bench-attn-runs
+
+# ---- decode and verify: Qwen3.8-27B, and the GEMMs / norms every model's rows reuse ----
+source prep.cl
+test prep_test
+bench build/tests/gemm_sm_norm_test --bench
+source gemm_sm.cl only=_nx
+test gemm_sm_test
+bench build/tests/gemm_sm_norm_test --bench
+source gemv_bf16.cl only=_C16_S16_INKCTRL$
+test gemv_bf16_test
+source attn.cl
+test attn_test
+bench build/tests/attn_tree_test --bench
+bench build/tests/attn_slice_wg_test --bench
+source attn_v2.cl
+test attn_v2_test
+source attn_verify_dpas.cl
+test attn_verify_dpas_test
+source gdn_step.cl
+test gdn_step_test
+test gdn_step_slots_test
+bench build/tests/gdn_step_slots_test --bench-rows
+bench build/tests/gdn_step_slots_test --bench-cols
+source kv8.cl
+test kv8_kernels_test
+test kv8_decode_bitwise_test
+source tp.cl skip=^tp_argmax|_sum_W(32|64)$
+test tp_kernels_test
+bench build/tests/qwen4exp_tp_wire_test --bench
+
+# ---- decode and verify: Inkling ----
+source kolibri/kol_attn.cl
+test inkling2_kv8_test
+source kolibri/kol_moe.cl skip=^kol_route
+test inkling2_ops_gpu_test
+source inkling2/ink_draft.cl
+test inkling2_ops_gpu_test
+
+# ---- the drafters (DFlash 2, DSpine): f2bf sends every NaN to 0x7FC0 and the override keeps that ----
+source dflash/df_prep.cl local=f2bf bf16f=own
+test dflash_kernels_test
+source dflash/df_attn.cl local=f2bf bf16f=own
+test dflash_kernels_test
+source dflash/df_attn_rows.cl local=f2bf bf16f=own
+test dflash_head_kernels_test
+source dflash/df_attn_dpas.cl local=f2bf bf16f=own
+test dflash_kernels_test
+source dflash/df_proj_wide.cl local=f2bf
+test dflash_kernels_test
+source dflash/ds_bridge.cl local=f2bf bf16f=own
+test dflash_kernels_test
+source dflash/df_select.cl local=rbf bf16f=own only=dspine
+test dflash_head_kernels_test
+
+# ---- the vision tower (Qwen3.8-27B, Inkling) ----
+source vision/vis_embed.cl
+source vision/vis_ln.cl
+source vision/vis_qkv.cl
+source vision/vis_attn.cl
+source vision/vis_attn_hd.cl
+source vision/vis_flash_attn.cl
+test vis_flash_attn_test
+source vision/vis_epi.cl
+
+# ---- not listed ----
+# Public sources with a hardware-convert define of their own; most of their built variants leave it off and round in
+# software, and the override reaches them the same way (one `source` line each) if they are wanted here:
+#   prefill/pf_int8.cl (I8_CVT), prefill/pf_gdn_intra.cl, prefill/pf_gdn_scan.cl (GDN_CVT), lfm3/lfm3_conv.cl,
+#   kolibri/kol_pf_attn.cl (CVT), prefill/pf_moe_q4gemm.cl, prefill/pf_moe_w4a8.cl, prefill/pf_moe_i8.cl.
+# Weight dequant at load (prefill/dequant.cl, pf_dequant_slab.cl, slab_dequant_int4.cl), tap_mean.cl and
+# kolibri/kol_prep.cl (Kolibri-1 and d1 only): not a prompt-pass or decode epilogue of a model in use; the override
+# reaches them too.

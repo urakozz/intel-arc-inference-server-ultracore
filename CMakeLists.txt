@@ -67,3 +67,7 @@ foreach(_v K2048_N1024 K2048_N512 K2560_N1280 K2560_N640)
     endforeach()
   endforeach()
 endforeach()
+
+# The hardware's bf16 rounding for the public variants no form above holds: shadow forms built from the public sources
+# with hw-round/hw_round_bf16.h in place of the software rounding (hw-round/hw_round.list names the sources).
+include(${CMAKE_CURRENT_SOURCE_DIR}/hw-round/hw_round.cmake)
